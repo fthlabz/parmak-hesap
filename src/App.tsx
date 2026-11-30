@@ -140,11 +140,21 @@ export default function App() {
     const firstPoint = getPoint(event)
     const previousPoints = pendingStrokes.current.flat()
     if (previousPoints.length) {
-      const previousRight = Math.max(...previousPoints.map(point => point.x))
-      const previousTop = Math.min(...previousPoints.map(point => point.y))
-      const previousBottom = Math.max(...previousPoints.map(point => point.y))
-      const gap = Math.max(7, (previousBottom - previousTop) * 0.16)
-      if (firstPoint.x > previousRight + gap) commitGlyph()
+      // Segment glyphs in 2D, not only by left-to-right movement.
+      // This allows a whole expression to be written diagonally across the canvas.
+      const prevMinX = Math.min(...previousPoints.map(point => point.x))
+      const prevMaxX = Math.max(...previousPoints.map(point => point.x))
+      const prevMinY = Math.min(...previousPoints.map(point => point.y))
+      const prevMaxY = Math.max(...previousPoints.map(point => point.y))
+      const nextMinX = firstPoint.x
+      const nextMinY = firstPoint.y
+      const pad = Math.max(10, (prevMaxY - prevMinY) * 0.14)
+      const dx = Math.max(0, prevMinX - nextMinX, nextMinX - prevMaxX)
+      const dy = Math.max(0, prevMinY - nextMinY, nextMinY - prevMaxY)
+      const separated = Math.hypot(dx, dy) > pad
+      // A new stroke that begins well outside the previous glyph's bounds
+      // is a new character, regardless of whether it is above or below it.
+      if (separated) commitGlyph()
     }
     event.currentTarget.setPointerCapture(event.pointerId)
     activeStroke.current = [firstPoint]

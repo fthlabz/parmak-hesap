@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { evaluate } from 'mathjs'
 
 type Point = { x: number; y: number }
@@ -121,11 +121,11 @@ export default function App() {
     redraw()
   }, [redraw])
 
-  const getPoint = (event: React.PointerEvent<HTMLCanvasElement>): Point => {
+  const getPoint = (event: PointerEvent<HTMLCanvasElement>): Point => {
     const rect = event.currentTarget.getBoundingClientRect()
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
-  const pointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const pointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (timer.current) clearTimeout(timer.current)
     const firstPoint = getPoint(event)
     const previousPoints = pendingStrokes.current.flat()
@@ -140,7 +140,7 @@ export default function App() {
     activeStroke.current = [firstPoint]
     redraw()
   }
-  const pointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const pointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!activeStroke.current) return
     activeStroke.current.push(getPoint(event))
     redraw()

@@ -48,8 +48,7 @@ export default function App() {
   },[redraw])
 
   useEffect(()=>{
-    const base=import.meta.env.BASE_URL
-    const asset=(path:string)=>new URL(base+path,document.baseURI).href
+    const asset=(path:string)=>new URL('/'+path,window.location.origin).href
     const config:EngineConfig={
       encoderUrl:asset('models/comer/encoder_int8.onnx'),
       decoderUrl:asset('models/comer/decoder_int8.onnx'),

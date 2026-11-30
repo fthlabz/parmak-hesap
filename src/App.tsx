@@ -6,13 +6,23 @@ type Stroke = Point[]
 
 function classify(strokes: Stroke[]): string {
   const points = strokes.flat()
-  if (points.length < 3) return ''
+  if (points.length < 3) return strokes.length === 1 ? '.' : ''
   const xs = points.map(p => p.x), ys = points.map(p => p.y)
   const minX = Math.min(...xs), maxX = Math.max(...xs)
   const minY = Math.min(...ys), maxY = Math.max(...ys)
   const w = maxX - minX, h = maxY - minY
 
-  if (strokes.length >= 3 && w > 10 && h > 10) return '÷'
+  if (strokes.length === 3 && w < 32 && h > 16) {
+    const travel = strokes.map(stroke => stroke.slice(1).reduce((sum, point, i) => sum + Math.hypot(point.x - stroke[i].x, point.y - stroke[i].y), 0))
+    const dotIndexes = travel.map((distance, i) => ({ distance, i })).filter(item => item.distance < 6)
+    const slashIndex = travel.findIndex(distance => distance >= 6)
+    if (dotIndexes.length === 2 && slashIndex >= 0) {
+      const dots = dotIndexes.map(item => strokes[item.i][0])
+      const slash = strokes[slashIndex]
+      const centerX = (Math.min(...slash.map(point => point.x)) + Math.max(...slash.map(point => point.x))) / 2
+      if (dots.every(dot => Math.abs(dot.x - centerX) < 12) && Math.abs(dots[0].y - dots[1].y) > 8) return '÷'
+    }
+  }
   if (h < 12 && w > h * 1.8) return '−'
   if (w < 12 && h > 18 && strokes.length === 1) return '1'
   if (strokes.length >= 2 && w > 12 && h > 12) {

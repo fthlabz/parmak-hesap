@@ -5,10 +5,14 @@ type Point = { x: number; y: number }
 type Stroke = Point[]
 
 function classify(strokes: Stroke[]): string {
-  const pts = strokes.flat()
-  if (pts.length < 3) return ''
-  const xs = pts.map(p => p.x), ys = pts.map(p => p.y)
-  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys)
+  const points = strokes.flat()
+  if (points.length < 3) return ''
+  const xs = points.map(p => p.x), ys = points.map(p => p.y)
+  const minX = Math.min(...xs), maxX = Math.max(...xs)
+  const minY = Math.min(...ys), maxY = Math.max(...ys)
+  const w = maxX - minX, h = maxY - minY
+
+  if (strokes.length >= 3 && w > 10 && h > 10) return '÷'
   if (h < 12 && w > h * 1.8) return '−'
   if (w < 12 && h > 18 && strokes.length === 1) return '1'
   if (strokes.length >= 2 && w > 12 && h > 12) {
@@ -19,16 +23,20 @@ function classify(strokes: Stroke[]): string {
     if (slopes.some(v => v > 1.5) && slopes.some(v => v < 0.7)) return '+'
     if (slopes.filter(v => v > 0.5).length >= 2) return '×'
   }
-  const c = document.createElement('canvas')
-  c.width = 28; c.height = 28
-  const ctx = c.getContext('2d', { willReadFrequently: true })
+
+  const sample = document.createElement('canvas')
+  sample.width = 28; sample.height = 28
+  const ctx = sample.getContext('2d', { willReadFrequently: true })
   if (!ctx) return ''
-  const minX = Math.min(...xs), minY = Math.min(...ys)
-  const scale = 22 / Math.max(w, h, 1), ox = (28 - w * scale) / 2, oy = (28 - h * scale) / 2
+  const scale = 22 / Math.max(w, h, 1)
+  const ox = (28 - w * scale) / 2, oy = (28 - h * scale) / 2
   ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff'
-  strokes.forEach(s => {
+  strokes.forEach(stroke => {
     ctx.beginPath()
-    s.forEach((p, i) => { const x = ox + (p.x - minX) * scale, y = oy + (p.y - minY) * scale; if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y) })
+    stroke.forEach((p, i) => {
+      const x = ox + (p.x - minX) * scale, y = oy + (p.y - minY) * scale
+      if (!i) ctx.moveTo(x, y); else ctx.lineTo(x, y)
+    })
     ctx.stroke()
   })
   const ink = ctx.getImageData(0, 0, 28, 28).data
@@ -36,11 +44,14 @@ function classify(strokes: Stroke[]): string {
   for (const font of ['bold 25px Arial', 'bold 25px sans-serif', 'bold 25px monospace']) {
     for (const char of '0123456789().') {
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 28, 28)
-      ctx.fillStyle = '#fff'; ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(char, 14, 14)
-      const proto = ctx.getImageData(0, 0, 28, 28).data
-      let diff = 0
-      for (let i = 0; i < ink.length; i += 4) diff += Math.abs((ink[i + 3] > 70 ? 1 : 0) - (proto[i] > 70 ? 1 : 0))
-      const score = diff / 784
+      ctx.fillStyle = '#fff'; ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+      ctx.fillText(char, 14, 14)
+      const prototype = ctx.getImageData(0, 0, 28, 28).data
+      let difference = 0
+      for (let i = 0; i < ink.length; i += 4) {
+        difference += Math.abs((ink[i + 3] > 70 ? 1 : 0) - (prototype[i] > 70 ? 1 : 0))
+      }
+      const score = difference / 784
       if (score < bestScore) { bestScore = score; best = char }
     }
   }
@@ -49,8 +60,9 @@ function classify(strokes: Stroke[]): string {
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const active = useRef<Stroke | null>(null)
-  const strokes = useRef<Stroke[]>([])
+  const expressionRef = useRef<HTMLDivElement>(null)
+  const activeStroke = useRef<Stroke | null>(null)
+  const pendingStrokes = useRef<Stroke[]>([])
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [expression, setExpression] = useState('')
   const [answer, setAnswer] = useState('')
@@ -62,70 +74,117 @@ export default function App() {
     if (!canvas || !ctx) return
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#e3ebff'
-    const draw = (s: Stroke) => { if (!s.length) return; ctx.beginPath(); s.forEach((p, i) => { if (!i) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y) }); ctx.stroke() }
-    strokes.current.forEach(draw)
-    if (active.current) draw(active.current)
+    const draw = (stroke: Stroke) => {
+      if (!stroke.length) return
+      ctx.beginPath()
+      stroke.forEach((p, i) => { if (!i) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y) })
+      ctx.stroke()
+    }
+    pendingStrokes.current.forEach(draw)
+    if (activeStroke.current) draw(activeStroke.current)
   }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const resize = () => {
-      const r = canvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2)
-      canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr)
+      const rect = canvas.getBoundingClientRect()
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      canvas.width = Math.round(rect.width * dpr)
+      canvas.height = Math.round(rect.height * dpr)
       canvas.getContext('2d')?.setTransform(dpr, 0, 0, dpr, 0, 0)
       redraw()
     }
-    resize(); window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(canvas)
+    return () => observer.disconnect()
   }, [redraw])
+
+  useEffect(() => {
+    const display = expressionRef.current
+    if (display) display.scrollLeft = display.scrollWidth
+    if (!expression.trim() || /[+−×÷.]$/.test(expression)) { setAnswer(''); return }
+    try {
+      const value = evaluate(expression.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-'))
+      setAnswer(String(Number.isFinite(Number(value)) ? Number(Number(value).toFixed(10)) : value))
+    } catch { setAnswer('') }
+  }, [expression])
 
   const commitGlyph = useCallback(() => {
-    const token = classify(strokes.current)
-    if (token) { setExpression(v => v + token); setMessage('') }
-    else setMessage('İşaret algılanamadı')
-    strokes.current = []; redraw()
+    const token = classify(pendingStrokes.current)
+    if (token) {
+      setExpression(value => value + token)
+      setMessage('')
+    } else if (pendingStrokes.current.length) setMessage('İşaret algılanamadı')
+    pendingStrokes.current = []
+    redraw()
   }, [redraw])
 
-  const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    return { x: e.clientX - r.left, y: e.clientY - r.top }
+  const getPoint = (event: React.PointerEvent<HTMLCanvasElement>): Point => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
-  const down = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const pointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (timer.current) clearTimeout(timer.current)
-    e.currentTarget.setPointerCapture(e.pointerId)
-    active.current = [point(e)]; redraw()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    activeStroke.current = [getPoint(event)]
+    redraw()
   }
-  const move = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!active.current) return
-    active.current.push(point(e)); redraw()
+  const pointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!activeStroke.current) return
+    activeStroke.current.push(getPoint(event))
+    redraw()
   }
-  const up = () => {
-    if (!active.current) return
-    strokes.current.push(active.current); active.current = null; redraw()
+  const pointerUp = () => {
+    if (!activeStroke.current) return
+    pendingStrokes.current.push(activeStroke.current)
+    activeStroke.current = null
+    redraw()
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(commitGlyph, 650)
   }
-  const eraseInk = () => { strokes.current = []; active.current = null; redraw() }
-  const backspace = () => { if (strokes.current.length) { strokes.current.pop(); redraw() } else setExpression(v => v.slice(0, -1)); setAnswer('') }
-  const clear = () => { setExpression(''); setAnswer(''); setMessage(''); eraseInk() }
-  const calculate = () => {
-    try {
-      const result = evaluate(expression.replace(/×/g, '*').replace(/[÷]/g, '/').replace(/[−]/g, '-'))
-      setAnswer(String(Number.isFinite(Number(result)) ? Number(Number(result).toFixed(10)) : result))
-      setMessage('')
-    } catch { setAnswer(''); setMessage('İşlem tamamlanamadı') }
+
+  const eraseInk = () => {
+    pendingStrokes.current = []
+    activeStroke.current = null
+    if (timer.current) clearTimeout(timer.current)
+    redraw()
+  }
+  const backspace = () => {
+    if (activeStroke.current || pendingStrokes.current.length) eraseInk()
+    else setExpression(value => value.slice(0, -1))
+    setMessage('')
+  }
+  const clearEntry = () => {
+    setExpression(value => value.replace(/(\d+(?:\.\d*)?|\.)$/, ''))
+    setMessage('')
+    eraseInk()
+  }
+  const clearAll = () => {
+    setExpression('')
+    setAnswer('')
+    setMessage('')
+    eraseInk()
   }
 
   return <main className="app-shell">
-    <header className="topbar"><div className="brand"><span className="brand-mark">∑</span><span>PARMAK HESAP</span></div><span className="status-dot" /></header>
-    <section className="display"><div className="expression" dir="ltr">{expression || <span className="placeholder">0</span>}</div><div className="result-row"><span className="hint">{message}</span><strong>{answer ? '= ' + answer : ''}</strong></div></section>
-    <section className="writing-zone"><div className="canvas-caption"><span>YAZMA ALANI</span><span className="live-indicator">● CANLI</span></div><canvas ref={canvasRef} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} /></section>
+    <header className="topbar">
+      <div className="brand"><span className="brand-mark">∑</span><span>PARMAK HESAP</span></div>
+      <span className="status-dot" />
+    </header>
+    <section className="display" aria-live="polite">
+      <div className="expression" ref={expressionRef} dir="ltr">{expression || <span className="placeholder">0</span>}</div>
+      <div className="result-row"><span className="hint">{message}</span><strong>{answer ? '= ' + answer : ''}</strong></div>
+    </section>
+    <section className="writing-zone" aria-label="Parmakla yazma alanı">
+      <div className="canvas-caption"><span>YAZMA ALANI</span><span className="live-indicator">● CANLI</span></div>
+      <canvas ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} />
+    </section>
     <footer className="controls">
       <button className="control back" onClick={backspace} aria-label="Geri sil">⌫</button>
-      <button className="control clear" onClick={clear}>C</button>
-      <button className="control all" onClick={clear}>AC</button>
-      <button className="control equals" onClick={calculate} aria-label="Hesapla">=</button>
+      <button className="control clear" onClick={clearEntry}>C</button>
+      <button className="control all" onClick={clearAll}>AC</button>
     </footer>
     <div className="tagline">Parmağınla yaz, anında hesapla.</div>
   </main>

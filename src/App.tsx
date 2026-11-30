@@ -127,8 +127,17 @@ export default function App() {
   }
   const pointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (timer.current) clearTimeout(timer.current)
+    const firstPoint = getPoint(event)
+    const previousPoints = pendingStrokes.current.flat()
+    if (previousPoints.length) {
+      const previousRight = Math.max(...previousPoints.map(point => point.x))
+      const previousTop = Math.min(...previousPoints.map(point => point.y))
+      const previousBottom = Math.max(...previousPoints.map(point => point.y))
+      const gap = Math.max(7, (previousBottom - previousTop) * 0.16)
+      if (firstPoint.x > previousRight + gap) commitGlyph()
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
-    activeStroke.current = [getPoint(event)]
+    activeStroke.current = [firstPoint]
     redraw()
   }
   const pointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {

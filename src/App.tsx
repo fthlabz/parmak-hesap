@@ -4,25 +4,19 @@ import { evaluate } from 'mathjs'
 type Point = { x: number; y: number }
 type Stroke = Point[]
 
+function bounds(stroke: Stroke) {
+  const xs = stroke.map(p => p.x), ys = stroke.map(p => p.y)
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) }
+}
+
 function classify(strokes: Stroke[]): string {
   const points = strokes.flat()
-  if (points.length < 3) return strokes.length === 1 ? '.' : ''
+  if (points.length < 3) return ''
   const xs = points.map(p => p.x), ys = points.map(p => p.y)
   const minX = Math.min(...xs), maxX = Math.max(...xs)
   const minY = Math.min(...ys), maxY = Math.max(...ys)
   const w = maxX - minX, h = maxY - minY
 
-  if (strokes.length === 3 && w < 32 && h > 16) {
-    const travel = strokes.map(stroke => stroke.slice(1).reduce((sum, point, i) => sum + Math.hypot(point.x - stroke[i].x, point.y - stroke[i].y), 0))
-    const dotIndexes = travel.map((distance, i) => ({ distance, i })).filter(item => item.distance < 6)
-    const slashIndex = travel.findIndex(distance => distance >= 6)
-    if (dotIndexes.length === 2 && slashIndex >= 0) {
-      const dots = dotIndexes.map(item => strokes[item.i][0])
-      const slash = strokes[slashIndex]
-      const centerX = (Math.min(...slash.map(point => point.x)) + Math.max(...slash.map(point => point.x))) / 2
-      if (dots.every(dot => Math.abs(dot.x - centerX) < 12) && Math.abs(dots[0].y - dots[1].y) > 8) return '÷'
-    }
-  }
   if (h < 12 && w > h * 1.8) return '−'
   if (w < 12 && h > 18 && strokes.length === 1) return '1'
   if (strokes.length >= 2 && w > 12 && h > 12) {
@@ -30,7 +24,6 @@ function classify(strokes: Stroke[]): string {
       const a = s[0], b = s[s.length - 1]
       return Math.abs((b.y - a.y) / ((b.x - a.x) || 0.01))
     })
-    if (slopes.some(v => v > 1.5) && slopes.some(v => v < 0.7)) return '+'
     if (slopes.filter(v => v > 0.5).length >= 2) return '×'
   }
 
@@ -52,7 +45,7 @@ function classify(strokes: Stroke[]): string {
   const ink = ctx.getImageData(0, 0, 28, 28).data
   let best = '', bestScore = Infinity
   for (const font of ['bold 25px Arial', 'bold 25px sans-serif', 'bold 25px monospace']) {
-    for (const char of '0123456789().') {
+    for (const char of '0123456789()') {
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 28, 28)
       ctx.fillStyle = '#fff'; ctx.font = font; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
       ctx.fillText(char, 14, 14)
@@ -66,6 +59,41 @@ function classify(strokes: Stroke[]): string {
     }
   }
   return bestScore < 0.4 ? best : ''
+}
+
+// Group nearby pen strokes into one handwritten character only after the user pauses.
+// Strokes are never committed or discarded merely because the next stroke starts elsewhere.
+function groupCharacters(strokes: Stroke[]): Stroke[][] {
+  const groups: Stroke[][] = []
+  const boxes: ReturnType<typeof bounds>[][] = []
+  const gapLimit = 24
+  for (const stroke of strokes) {
+    const box = bounds(stroke)
+    let bestIndex = -1
+    let bestDistance = Infinity
+    for (let i = 0; i < groups.length; i++) {
+      const groupBox = boxes[i]
+      const minX = Math.min(...groupBox.map(b => b.minX))
+      const maxX = Math.max(...groupBox.map(b => b.maxX))
+      const minY = Math.min(...groupBox.map(b => b.minY))
+      const maxY = Math.max(...groupBox.map(b => b.maxY))
+      const dx = Math.max(0, minX - box.maxX, box.minX - maxX)
+      const dy = Math.max(0, minY - box.maxY, box.minY - maxY)
+      const distance = Math.hypot(dx, dy)
+      if (distance < gapLimit && distance < bestDistance) {
+        bestDistance = distance
+        bestIndex = i
+      }
+    }
+    if (bestIndex < 0) {
+      groups.push([stroke])
+      boxes.push([box])
+    } else {
+      groups[bestIndex].push(stroke)
+      boxes[bestIndex].push(box)
+    }
+  }
+  return groups
 }
 
 export default function App() {
@@ -122,9 +150,10 @@ export default function App() {
   }, [expression])
 
   const commitGlyph = useCallback(() => {
-    const token = classify(pendingStrokes.current)
-    if (token) {
-      setExpression(value => value + token)
+    const groups = groupCharacters(pendingStrokes.current)
+    const tokens = groups.map(group => classify(group)).filter(Boolean)
+    if (tokens.length) {
+      setExpression(value => value + tokens.join(''))
       setMessage('')
     } else if (pendingStrokes.current.length) setMessage('İşaret algılanamadı')
     pendingStrokes.current = []
@@ -137,27 +166,8 @@ export default function App() {
   }
   const pointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (timer.current) clearTimeout(timer.current)
-    const firstPoint = getPoint(event)
-    const previousPoints = pendingStrokes.current.flat()
-    if (previousPoints.length) {
-      // Segment glyphs in 2D, not only by left-to-right movement.
-      // This allows a whole expression to be written diagonally across the canvas.
-      const prevMinX = Math.min(...previousPoints.map(point => point.x))
-      const prevMaxX = Math.max(...previousPoints.map(point => point.x))
-      const prevMinY = Math.min(...previousPoints.map(point => point.y))
-      const prevMaxY = Math.max(...previousPoints.map(point => point.y))
-      const nextMinX = firstPoint.x
-      const nextMinY = firstPoint.y
-      const pad = Math.max(10, (prevMaxY - prevMinY) * 0.14)
-      const dx = Math.max(0, prevMinX - nextMinX, nextMinX - prevMaxX)
-      const dy = Math.max(0, prevMinY - nextMinY, nextMinY - prevMaxY)
-      const separated = Math.hypot(dx, dy) > pad
-      // A new stroke that begins well outside the previous glyph's bounds
-      // is a new character, regardless of whether it is above or below it.
-      if (separated) commitGlyph()
-    }
     event.currentTarget.setPointerCapture(event.pointerId)
-    activeStroke.current = [firstPoint]
+    activeStroke.current = [getPoint(event)]
     redraw()
   }
   const pointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -171,7 +181,7 @@ export default function App() {
     activeStroke.current = null
     redraw()
     if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(commitGlyph, 650)
+    timer.current = setTimeout(commitGlyph, 900)
   }
 
   const eraseInk = () => {

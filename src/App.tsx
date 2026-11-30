@@ -8,7 +8,7 @@ type Point = { x:number; y:number }
 function latexToExpression(latex:string):string {
   let value=latex.replace(/\\left|\\right/g,'').replace(/\\times|\\cdot/g,'×').replace(/\\div/g,'÷')
   value=value.replace(/\\frac\s*\{\s*([^{}]+)\s*\}\s*\{\s*([^{}]+)\s*\}/g,'($1)/($2)')
-  value=value.replace(/\s+/g,'').replace(/[{}]/g,'').replace(/\\/g,'')
+  value=value.replace(/\s+/g,'').replace(/[{}]/g,'').replace(/\\/g,'').replace(/-/g,'−')
   return value
 }
 
